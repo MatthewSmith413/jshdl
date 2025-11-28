@@ -1,0 +1,32 @@
+<html>
+<head>
+	<script src="jshdl.js"></script>
+</head>
+<body>
+<pre contenteditable id="sourcecode">
+module top
+	internal a b c d e f
+	comb a from b = b
+	comb b from c = c
+	comb c from d = d
+	comb d from e = e
+	comb e from f = f
+	comb f from a = a
+endmodule
+</pre>
+<button onclick = "testBench();">testBench</button>
+<button onclick="nextAndShow()">step</button>
+<canvas id="can"></canvas>
+<p id="outP"></p>
+
+<script>
+	window.timeCount = 0;
+	can.width = 400;
+	window.ctx = can.getContext("2d");
+	function testBench(){
+		jshdl.runTopModule("top top", sourcecode.innerText);
+		jshdl.reset();
+		console.log("hi")
+	}
+</script>
+</html

@@ -1,0 +1,41 @@
+Anything outside of a Module definition is automatically treated as a comment.
+Inside of a Module, however, you need to use c-style comments.
+
+// you can use single line comments
+/*
+or multiline comments.
+*/
+
+but be careful of saying the words /*module*/ or /*endmodule*/ outside of a Module definition, because these keywords indicate the start and end of a Module, like this:
+
+module pc from $width $max // basic program counter with a given width and max value
+in enable jump jumpAddress[$width]
+out q[$width] 
+/*
+on clock edge
+	if enable
+		if jump
+			q <= jump
+		else if q == max
+			q <= 0
+		else
+			q <= q+1
+	else
+		q <= q
+*/
+
+internal nextAddress[$($width+(3-3))] // first all macros ($width, $max) are replaced, then macro expressions $(blah blah blah etc.) are evaluated. So if $width is 5, this would be $(5+(3-3)) which is 5
+comb nextAddress from jump jumpAddress q = q==$max? 0 : jump?jumpAddress : q+1
+reg stateReg $width
+	enable nextAddress
+	q
+endmodule
+
+We can put more comments here without // or /**/ because we're outside of a Module definition
+One thing to note, though, is that you should never write a /* without a corresponding */ outside of a Module definition, because that will comment out all following Module definitions.
+
+module reg from $width
+in enable d[$width]
+out q[$width]
+ff q from enable d q = enable?d:q
+endmodule

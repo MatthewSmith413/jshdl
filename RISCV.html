@@ -1,0 +1,235 @@
+<html>
+<head>
+	<script src="jshdl.js"></script>
+</head>
+<body>
+<pre contenteditable id="sourcecode">
+	
+module riscv
+  internal ra1[5] ra2[5] wa[5] wd[32] we rd1[32] rd2[32]
+  regfile rf 32 32
+  	ra1 ra2 wa wd we
+  	rd1 rd2
+  internal pc[32] instr[32] pcAddress[32]
+  comb pcAddress from pc = pc>>2
+  rom imem 32 100
+    pcAddress
+    instr
+  
+  internal type[6] imm[32] funct7b5 funct3[3] r i s b u j opcode[7]
+  format_decoder fd
+    instr
+    r i s b u j imm ra1 ra2 wa funct7b5 funct3 opcode
+  
+  internal aluResult[32] jump memAddress[32]
+  alu myAlu
+    r i b j funct3 funct7b5 rd1 rd2 imm
+    aluResult jump memAddress
+  
+  internal jalr auipc
+  comb jalr from opcode = opcode==0x67
+  comb auipc from opcode = opcode==0x17
+  
+  ff pc from pc jump jalr auipc imm = jalr?memAddress: auipc?(pc+(imm<< 12)) : jump?pc+imm : pc+4
+  
+  comb wd from aluResult memRead pc imm r j opcode = (r || opcode==0x13)?aluResult : (j || opcode==0x67)?pc+4 : (opcode==0x37)?imm : (opcode==0x17)?(pc+imm) : (opcode==0x03)?memRead : 0
+  
+  internal memRead[32] memData[32] web weh wew D[32]
+  ram dmem 256
+    memAddress web weh wew D
+    memData
+  
+  comb web from s funct3 = s && (funct3==0)
+  comb weh from s funct3 = s && (funct3==1)
+  comb wew from s funct3 = s && (funct3==2)
+  comb D from rd2 = rd2
+  
+  comb memRead from memData funct3 = (funct3==0)?(memData&0x80?0xffffff00:0)|(memData&0xff) : (funct3==1)?(memData&0x8000?0xffff0000:0)|(memData&0xffff) : (funct3==2)?memData : (funct3==3)?memData&0xff : (funct3==4)?memData&0xffff : 0
+  
+  comb we from r i j u = r | i | j | u
+  
+endmodule
+
+module alu
+in r i b j funct3[3] funct7b5 rd1[32] rd2[32] imm[32]
+out result[32] jump memAddress[32]
+
+  internal A[32] B[32]
+  comb A from rd1 = rd1
+  comb B from rd2 imm r i s b = (r||b)?rd2:(i||s)?imm:0
+  
+  internal sum[32] rsh[32]
+  comb sum from A B funct7b5 r = (funct7b5&&r)?A-B:A+B
+  comb rsh from A B funct7b5 = funct7b5?(A >> B):(A >>> B)
+
+  comb result from A B sum rsh funct3 = (funct3==0)?sum : (funct3==1)?A<< B : (funct3==2)?(A< B?1:0) : (funct3==3)?((A>>>0)<(B>>>0)) : (funct3==4)?A^B : (funct3==5)?rsh : (funct3==6)?A|B : (funct3==7)?A&B : 0
+
+  comb memAddress from rd1 imm = rd1+imm
+  
+  internal branch
+  comb branch from funct3 rd1 rd2 = (funct3==0)?(rd1==rd2) : (funct3==1)?(rd1!=rd2) : (funct3==4)?(rd1< rd2) : (funct3==5)?(rd1>=rd2) : (funct3==6)?((rd1>>>0)<(rd2>>>0)) : (funct3==7)?((rd1>>>0)>=(rd2>>>0)) : 0
+  comb jump from j b branch = j||(b&&branch)
+endmodule
+
+module format_decoder
+in instr[32]
+out r i s b u j imm[32] rs1[5] rs2[5] rd[5] funct7b5 funct3[3] opcode[7]
+
+  comb opcode from instr = instr&0x7f
+  comb r from opcode = opcode==0x33
+  comb i from opcode = opcode==0x13 || opcode==0x03 || opcode==0x67
+  comb s from opcode = opcode==0x23
+  comb b from opcode = opcode==0x63
+  comb u from opcode = opcode==0x37 || opcode==0x17
+  comb j from opcode = opcode==0x6f
+  
+  internal iimm[32] simm[32] bimm[32] uimm[32] jimm[32]
+  comb iimm from instr = (instr>>20)&0xfff
+  comb simm from instr = ((instr>>7)&0x1f)|((instr>>20)&0xfe0)
+  comb bimm from instr = ((instr>>7)&0x1e)|((instr>>20)&0x7e0)|((instr<< 4)&0x800)|((instr>>19)&0x1000)
+  comb uimm from instr = instr&0xfffff000
+  comb jimm from instr = ((instr>>20)&0x7fe)|((instr>>9)&0x800)|((instr>>11)&0x100000)|(instr&0xff000)
+  
+  internal iext[32] sext[32] bext[32] jext[32]
+  comb iext from iimm = (iimm&0x800)?0xfffff000:0
+  comb sext from simm = (simm&0x800)?0xfffff000:0
+  comb bext from bimm = (bimm&0x1000)?0xffffe000:0
+  comb jext from jimm = (jimm&0x100000)?0xffe00000:0
+  
+  internal ext[32]
+  comb imm from i s b u j iimm simm bimm uimm jimm ext = (i?iimm:s?simm:b?bimm:u?uimm:j?jimm:0) | ext
+  comb ext from i s b j iext sext bext jext = i?iext:s?sext:b?bext:j?jext:0
+  
+  comb rs1 from instr = (instr>>15)&0x1f
+  comb rs2 from instr = (instr>>20)&0x1f
+  comb rd from instr = (instr>>7)&0x1f
+  
+  comb funct7b5 from instr = (instr>>30)& 0x1;
+  comb funct3 from instr = (instr>>12) & 0x7;
+endmodule
+
+module rom from $width $length
+  in A[$(Math.ceil(Math.log($length)/Math.log(2)))]
+  out rd[$width]
+  internal rom[$width][$length]
+  comb rd from rom A = rom[A]
+endmodule
+
+module ram from $length
+in A[32] web weh wew D[32]
+out rd[32]
+
+  internal off1[32] off2[32] off3[32] ram[8][$length]
+  comb off1 from A = A+1
+  comb off2 from A = A+2
+  comb off3 from A = A+3
+  comb rd from ram A = ram[A] | (ram[A+1]<< 8) | (ram[A+2]<< 16) | (ram[A+3]<< 24)
+  arr ram[A] from ram A web weh wew D = (web||weh||wew)?(D&0xff):ram[A]
+  arr ram[off1] from ram off1 weh wew D = (weh||wew)?((D>>8)&0xff):ram[off1]
+  arr ram[off2] from ram off2 wew D = wew?((D>>16)&0xff):ram[off2]
+  arr ram[off3] from ram off3 wew D = wew?((D>>24)&0xff):ram[off3]
+endmodule
+
+module regfile from $width $length
+in ra1[$width] ra2[$width] wa[$width] wd[$width] we
+out rd1[$width] rd2[$width]
+
+  internal registers[$width][$length]
+  
+  arr registers[wa] from registers wa wd we = (we&&(wa>0))?wd:registers[wa]
+  comb rd1 from registers ra1 = registers[ra1]
+  comb rd2 from registers ra2 = registers[ra2]
+endmodule
+</pre>
+<canvas id="can"></canvas>
+<p id="outP"></p>
+
+<script>
+	window.timeCount = 0;
+	can.width = 2000;
+	can.height = 400;
+	window.ctx = can.getContext("2d");
+
+		jshdl.runTopModule("riscv top", sourcecode.innerText);
+		jshdl.reset();
+		jshdl.setVar("top/imem/rom", `
+00500113
+00c00193
+ff718393
+0023e233
+0041f2b3
+004282b3
+02728863
+0041a233
+00020463
+00000293
+0023a233
+005203b3
+402383b3
+0471aa23
+06002103
+005104b3
+008001ef
+00100113
+00910133
+0221a023
+00210063
+		`.words().map(word=>Number("0x"+word)));
+		/*
+# riscvtest.s
+# Sarah.Harris@unlv.edu
+# David_Harris@hmc.edu
+# 27 Oct 2020
+#
+# Test the RISC-V processor.  
+#  add, sub, and, or, slt, addi, lw, sw, beq, jal
+# If successful, it should write the value 25 to address 100
+#
+#       RISC-V Assembly         Description               Address   Machine Code
+main:   addi x2, x0, 5          # x2 = 5                  0         00500113   
+        addi x3, x0, 12         # x3 = 12                 4         00C00193
+        addi x7, x3, -9         # x7 = (12 - 9) = 3       8         FF718393
+        or   x4, x7, x2         # x4 = (3 OR 5) = 7       C         0023E233
+        and  x5, x3, x4         # x5 = (12 AND 7) = 4     10        0041F2B3
+        add  x5, x5, x4         # x5 = (4 + 7) = 11       14        004282B3
+        beq  x5, x7, end        # shouldn't be taken      18        02728863
+        slt  x4, x3, x4         # x4 = (12 < 7) = 0       1C        0041A233
+        beq  x4, x0, around     # should be taken         20        00020463
+        addi x5, x0, 0          # shouldn't happen        24        00000293
+around: slt  x4, x7, x2         # x4 = (3 < 5)  = 1       28        0023A233
+        add  x7, x4, x5         # x7 = (1 + 11) = 12      2C        005203B3
+        sub  x7, x7, x2         # x7 = (12 - 5) = 7       30        402383B3
+        sw   x7, 84(x3)         # [96] = 7                34        0471AA23 
+        lw   x2, 96(x0)         # x2 = [96] = 7           38        06002103 
+        add  x9, x2, x5         # x9 = (7 + 11) = 18      3C        005104B3
+        jal  x3, end            # jump to end, x3 = 0x44  40        008001EF
+        addi x2, x0, 1          # shouldn't happen        44        00100113
+end:    add  x2, x2, x9         # x2 = (7 + 18)  = 25     48        00910133
+        sw   x2, 0x20(x3)       # mem[100] = 25           4C        0221A023 
+done:   beq  x2, x2, done       # infinite loop           50        00210063
+    */
+    let t;
+    for(t = 0; t < 400; t++){
+      jshdl.updateWaves(t);
+      jshdl.step();
+      if(jshdl.getVar("top/wew")==1){
+        if(jshdl.getVar("top/memAddress") != 96 || jshdl.getVar("top/D") != 7){
+          if(jshdl.getVar("top/memAddress") == 100 && jshdl.getVar("top/D") == 25){
+            console.log("simulation succeeded!");
+          }else{
+            console.log("simulation failed.");
+          }
+          break;
+        }
+      }
+    }
+		jshdl.updateWaves(t);
+		ctx.showWaves([
+			["top/pc", 16, true],
+			["top/instr", 16, true],
+			["top/wew", 2, true],
+			["top/memAddress", 10, false],
+			["top/D", 10, false]
+		], 10, 10, 1980, 380);
+</script>
+</html
